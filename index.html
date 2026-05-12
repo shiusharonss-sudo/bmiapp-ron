@@ -1,0 +1,394 @@
+<!--
+ionicinit.min.js 的功能與說明：
+push(name, title)：切換到目標頁，並回傳 Promise；約 100ms 後才 resolve，所以你可安全接 .then(...) 做「切頁後渲染」。
+presentAlert(header=null, message=null, buttons=null)：快速顯示 Ionic Alert；流程是建立元件 → 設定內容/按鈕 → 顯示 → 移除，避免殘留 DOM。
+presentActionSheet(header=null, subHeader=null, buttons=null)：給使用者一組操作選單（例如編輯/刪除/取消）；同樣會在關閉後清理元件。
+presentToast(message=null, duration=1800, position='bottom', color=null)：短暫提示訊息（成功、錯誤、已儲存等），支援時間、位置、顏色與按鈕。
+window.load 初始化段：動態載入 Ionic CDN 資源、建立 ion-app/ion-router/ion-nav、自動把所有 page-* 註冊成 route，最後呼叫 setUpIonic 完成啟動。
+
+ionicinit.min.js 的使用方式：
+1. 在 HTML 中使用 page-* 標籤定義頁面結構。
+2. 在 JavaScript 中使用 push('page-xxx') 切換頁面。
+3. 使用 presentAlert(...)、presentActionSheet(...)、presentToast(...) 顯示提示框。
+-->
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+    <meta name="viewport" content="viewport-fit=cover, width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="msapplication-tap-highlight" content="no" />
+    <meta name="HandheldFriendly" content="true" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="BMI 計算器" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="theme-color" content="#3880ff" />
+    <title>BMI 計算器</title>
+    <link rel="manifest" href="manifest.json" />
+    <link rel="shortcut icon apple-touch-icon" href="appicon.png" />
+    <script src="ionicinit.min.js"></script>
+    <style>
+      :root {
+        --ion-color-primary: #3880ff;
+        --ion-color-primary-contrast: #ffffff;
+      }
+      .intro-text {
+        color: var(--ion-color-medium, #666);
+        font-size: 0.95rem;
+        line-height: 1.5;
+        margin: 0 0 1rem;
+      }
+      .stat-card {
+        margin-bottom: 1rem;
+      }
+      .stat-value {
+        font-size: 1.75rem;
+        font-weight: 600;
+      }
+      .stat-label {
+        font-size: 0.85rem;
+        color: var(--ion-color-medium, #666);
+      }
+      .empty-wrap {
+        text-align: center;
+        padding: 2.5rem 1rem;
+        color: var(--ion-color-medium, #888);
+      }
+      .empty-wrap ion-icon {
+        font-size: 4rem;
+        margin-bottom: 0.75rem;
+        opacity: 0.45;
+      }
+      .bmi-result {
+        margin-top: 1rem;
+        padding: 1rem;
+        border-radius: 8px;
+        background: var(--ion-color-light, #f4f5f8);
+      }
+      .bmi-result strong {
+        font-size: 1.5rem;
+      }
+    </style>
+  </head>
+
+  <body>
+    <page-home>
+      <ion-header>
+        <ion-toolbar color="primary">
+          <ion-title>BMI 計算器</ion-title>
+        </ion-toolbar>
+      </ion-header>
+      <ion-content class="ion-padding">
+        <h1 style="margin-top: 0; font-size: 1.35rem;">歡迎使用</h1>
+        <p class="intro-text">
+          快速計算身體質量指數（BMI）、查看分類，並將結果保存在手機上。資料僅存於本機，不會上傳。
+        </p>
+
+        <ion-card class="stat-card">
+          <ion-card-header>
+            <ion-card-subtitle>紀錄總數</ion-card-subtitle>
+            <ion-card-title><span id="home-total" class="stat-value">0</span></ion-card-title>
+          </ion-card-header>
+        </ion-card>
+
+        <ion-card class="stat-card">
+          <ion-card-header>
+            <ion-card-subtitle>最新 BMI</ion-card-subtitle>
+            <ion-card-title><span id="home-latest-bmi" class="stat-value">—</span></ion-card-title>
+            <p id="home-latest-meta" class="stat-label" style="margin: 0.25rem 0 0;"></p>
+          </ion-card-header>
+        </ion-card>
+
+        <ion-button expand="block" shape="round" onclick="push('page-calculator','BMI 計算').then(resetCalculatorForm);">
+          開始計算
+        </ion-button>
+        <ion-button expand="block" fill="outline" shape="round" color="primary" onclick="push('page-records','紀錄').then(() => renderRecords());">
+          查看紀錄
+        </ion-button>
+      </ion-content>
+    </page-home>
+
+    <page-calculator>
+      <ion-header>
+        <ion-toolbar color="primary">
+          <ion-buttons slot="start">
+            <ion-back-button defaultHref="/"></ion-back-button>
+          </ion-buttons>
+          <ion-title>BMI 計算</ion-title>
+        </ion-toolbar>
+      </ion-header>
+      <ion-content class="ion-padding">
+        <ion-list lines="full">
+          <ion-item>
+            <ion-label position="stacked">姓名</ion-label>
+            <ion-input id="calc-name" type="text" placeholder="請輸入姓名" maxlength="40"></ion-input>
+          </ion-item>
+          <ion-item>
+            <ion-label position="stacked">身高（公分 cm）</ion-label>
+            <ion-input id="calc-height" type="number" inputmode="decimal" placeholder="例如 170"></ion-input>
+          </ion-item>
+          <ion-item>
+            <ion-label position="stacked">體重（公斤 kg）</ion-label>
+            <ion-input id="calc-weight" type="number" inputmode="decimal" placeholder="例如 65"></ion-input>
+          </ion-item>
+        </ion-list>
+
+        <ion-button expand="block" shape="round" onclick="runCalculate();">計算 BMI</ion-button>
+
+        <div id="calc-result" class="bmi-result" style="display: none;">
+          <p style="margin: 0 0 0.5rem;"><span class="stat-label">BMI 數值</span></p>
+          <p style="margin: 0;"><strong id="calc-bmi-value">—</strong></p>
+          <p style="margin: 0.75rem 0 0;"><span class="stat-label">分類</span></p>
+          <p style="margin: 0.25rem 0 0; font-size: 1.1rem;" id="calc-bmi-category">—</p>
+        </div>
+
+        <ion-button expand="block" fill="solid" color="success" shape="round" style="margin-top: 1rem;" onclick="saveCurrentCalculation();" id="btn-save-calc" disabled>
+          儲存紀錄
+        </ion-button>
+      </ion-content>
+    </page-calculator>
+
+    <page-records>
+      <ion-header>
+        <ion-toolbar color="primary">
+          <ion-buttons slot="start">
+            <ion-back-button defaultHref="/"></ion-back-button>
+          </ion-buttons>
+          <ion-title>紀錄</ion-title>
+        </ion-toolbar>
+      </ion-header>
+      <ion-content class="ion-padding">
+        <div id="records-empty" class="empty-wrap" style="display: none;">
+          <ion-icon name="clipboard-outline" aria-hidden="true"></ion-icon>
+          <p style="margin: 0; font-size: 1rem;">尚無紀錄</p>
+          <p style="margin: 0.5rem 0 0; font-size: 0.9rem;">前往計算頁新增一筆 BMI 紀錄。</p>
+        </div>
+        <div id="records-list"></div>
+        <ion-button expand="block" color="danger" fill="outline" shape="round" id="btn-clear-all" style="display: none; margin-top: 1rem;" onclick="confirmClearAll();">
+          清除全部紀錄
+        </ion-button>
+      </ion-content>
+    </page-records>
+
+    <script>
+      var STORAGE_KEY = 'bmi_pwa_records_v1';
+      var calcState = { name: '', height: null, weight: null, bmi: null, category: '' };
+
+      function loadRecords() {
+        try {
+          var raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return [];
+          var arr = JSON.parse(raw);
+          return Array.isArray(arr) ? arr : [];
+        } catch (e) {
+          return [];
+        }
+      }
+
+      function saveRecords(records) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+      }
+
+      function computeBmiNumber(heightCm, weightKg) {
+        var h = heightCm / 100;
+        if (h <= 0) return NaN;
+        return weightKg / (h * h);
+      }
+
+      function getBmiCategory(bmi) {
+        if (typeof bmi !== 'number' || isNaN(bmi)) return '';
+        if (bmi < 18.5) return '過輕';
+        if (bmi <= 23.9) return '正常';
+        if (bmi <= 26.9) return '過重';
+        if (bmi <= 29.9) return '輕度肥胖';
+        if (bmi <= 34.9) return '中度肥胖';
+        return '重度肥胖';
+      }
+
+      function formatBmi(bmi) {
+        return (Math.round(bmi * 10) / 10).toFixed(1);
+      }
+
+      function refreshHome() {
+        var totalEl = document.getElementById('home-total');
+        var latestEl = document.getElementById('home-latest-bmi');
+        var metaEl = document.getElementById('home-latest-meta');
+        if (!totalEl || !latestEl) return;
+        var list = loadRecords();
+        totalEl.textContent = String(list.length);
+        if (list.length === 0) {
+          latestEl.textContent = '—';
+          if (metaEl) metaEl.textContent = '';
+        } else {
+          var r = list[0];
+          latestEl.textContent = formatBmi(r.bmi);
+          if (metaEl) metaEl.textContent = r.name + ' · ' + r.category;
+        }
+      }
+
+      function resetCalculatorForm() {
+        calcState = { name: '', height: null, weight: null, bmi: null, category: '' };
+        var nameEl = document.getElementById('calc-name');
+        var hEl = document.getElementById('calc-height');
+        var wEl = document.getElementById('calc-weight');
+        if (nameEl) nameEl.value = '';
+        if (hEl) hEl.value = '';
+        if (wEl) wEl.value = '';
+        hideResult();
+        setSaveEnabled(false);
+      }
+
+      function validateInputs(name, heightCm, weightKg) {
+        if (!name || !name.trim()) return '請輸入姓名。';
+        var h = Number(heightCm);
+        var w = Number(weightKg);
+        if (heightCm === '' || heightCm === null || isNaN(h)) return '請輸入有效的身高（公分）。';
+        if (h < 50 || h > 250) return '身高請介於 50～250 公分。';
+        if (weightKg === '' || weightKg === null || isNaN(w)) return '請輸入有效的體重（公斤）。';
+        if (w < 20 || w > 300) return '體重請介於 20～300 公斤。';
+        return null;
+      }
+
+      function runCalculate() {
+        var nameEl = document.getElementById('calc-name');
+        var hEl = document.getElementById('calc-height');
+        var wEl = document.getElementById('calc-weight');
+        var name = nameEl ? nameEl.value.trim() : '';
+        var heightCm = hEl ? hEl.value : '';
+        var weightKg = wEl ? wEl.value : '';
+        var err = validateInputs(name, heightCm, weightKg);
+        if (err) {
+          presentToast(err, 2200, 'bottom', 'warning');
+          calcState = { name: '', height: null, weight: null, bmi: null, category: '' };
+          setSaveEnabled(false);
+          hideResult();
+          return;
+        }
+        var h = Number(heightCm);
+        var w = Number(weightKg);
+        var bmi = computeBmiNumber(h, w);
+        var cat = getBmiCategory(bmi);
+        calcState = { name: name, height: h, weight: w, bmi: bmi, category: cat };
+        var box = document.getElementById('calc-result');
+        var vEl = document.getElementById('calc-bmi-value');
+        var cEl = document.getElementById('calc-bmi-category');
+        if (box && vEl && cEl) {
+          vEl.textContent = formatBmi(bmi);
+          cEl.textContent = cat;
+          box.style.display = 'block';
+        }
+        setSaveEnabled(true);
+      }
+
+      function hideResult() {
+        var box = document.getElementById('calc-result');
+        if (box) box.style.display = 'none';
+      }
+
+      function setSaveEnabled(on) {
+        var btn = document.getElementById('btn-save-calc');
+        if (btn) btn.disabled = !on;
+      }
+
+      function saveCurrentCalculation() {
+        if (!calcState.bmi || !calcState.name) {
+          presentToast('請先完成有效計算。', 2000, 'bottom', 'medium');
+          return;
+        }
+        var records = loadRecords();
+        records.unshift({
+          id: Date.now(),
+          name: calcState.name,
+          height: calcState.height,
+          weight: calcState.weight,
+          bmi: calcState.bmi,
+          category: calcState.category,
+          at: new Date().toISOString()
+        });
+        saveRecords(records);
+        presentToast('已儲存紀錄', 1800, 'bottom', 'success');
+        refreshHome();
+      }
+
+      function escapeHtml(s) {
+        return String(s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function formatTime(iso) {
+        try {
+          var d = new Date(iso);
+          if (isNaN(d.getTime())) return '';
+          return d.toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' });
+        } catch (e) {
+          return '';
+        }
+      }
+
+      function renderRecords() {
+        var listEl = document.getElementById('records-list');
+        var emptyEl = document.getElementById('records-empty');
+        var clearBtn = document.getElementById('btn-clear-all');
+        if (!listEl) return;
+        var records = loadRecords();
+        listEl.innerHTML = '';
+        if (records.length === 0) {
+          if (emptyEl) emptyEl.style.display = 'block';
+          if (clearBtn) clearBtn.style.display = 'none';
+          return;
+        }
+        if (emptyEl) emptyEl.style.display = 'none';
+        if (clearBtn) clearBtn.style.display = 'block';
+        records.forEach(function (r) {
+          var card = document.createElement('ion-card');
+          card.innerHTML =
+            '<ion-card-header>' +
+            '<ion-card-subtitle>' +
+            escapeHtml(formatTime(r.at)) +
+            '</ion-card-subtitle>' +
+            '<ion-card-title>' +
+            escapeHtml(r.name) +
+            '</ion-card-title>' +
+            '</ion-card-header>' +
+            '<ion-card-content>' +
+            '<p style="margin:0 0 0.35rem;"><strong>BMI ' +
+            escapeHtml(formatBmi(r.bmi)) +
+            '</strong> · ' +
+            escapeHtml(r.category) +
+            '</p>' +
+            '<p class="stat-label" style="margin:0;">身高 ' +
+            escapeHtml(String(r.height)) +
+            ' cm · 體重 ' +
+            escapeHtml(String(r.weight)) +
+            ' kg</p>' +
+            '</ion-card-content>';
+          listEl.appendChild(card);
+        });
+      }
+
+      function confirmClearAll() {
+        presentAlert('清除全部紀錄', '確定要刪除所有 BMI 紀錄？此動作無法復原。', [
+          { text: '取消', role: 'cancel' },
+          {
+            text: '清除',
+            role: 'destructive',
+            handler: function () {
+              localStorage.removeItem(STORAGE_KEY);
+              renderRecords();
+              refreshHome();
+              presentToast('已清除全部紀錄', 2000, 'bottom', 'medium');
+            }
+          }
+        ]);
+      }
+
+      window.addEventListener('load', function () {
+        refreshHome();
+      });
+    </script>
+  </body>
+</html>
